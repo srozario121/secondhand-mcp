@@ -3,8 +3,7 @@
  *
  * Depop's public JSON API (webapi.depop.com) now returns 403 to server-side
  * requests, so we scrape Depop's server-rendered search results page instead.
- * A headless browser (through a residential proxy, with IP rotation on block)
- * loads the page; results are extracted from the rendered DOM.
+ * A headless browser loads the page; results are extracted from the rendered DOM.
  *
  * Selectors intentionally key off stable things — the /products/<slug> href,
  * the <img>, and a price regex — NOT Depop's hashed CSS-module class names,
@@ -14,10 +13,12 @@
 import { BaseMarketplace } from './base.js';
 import { inOrder } from './listing-order.js';
 import { SearchParams, SearchResult, Listing, ListingDetails } from '../types.js';
-import { newPage, rotateBrowser, withBrowserLock } from '../browser.js';
+import { closeBrowser, newPage, withBrowserLock } from '../browser.js';
+import { OutboundRefusedError } from '../net/errors.js';
+import { outboundGoto } from '../net/outbound.js';
 import { Page } from 'puppeteer-core';
 
-const MAX_RETRIES = 8;
+const MAX_ATTEMPTS = 2;
 const NAV_TIMEOUT = 20000;
 
 const SEARCH_PAGE = 'https://www.depop.com/search/';
@@ -52,37 +53,32 @@ export class DepopMarketplace extends BaseMarketplace {
   readonly displayName = 'Depop';
   readonly requiresAuth = false;
 
-  /**
-   * Navigate to a Depop URL with automatic IP rotation on proxy-auth (407),
-   * Cloudflare challenge, or timeout. Each retry restarts the browser with a
-   * new session ID → a different residential IP from the pool.
-   */
-  private async navigateWithRetry(url: string): Promise<Page> {
+  /** A block ends the attempt for good; only a page that failed to load is tried once more, in a fresh browser. */
+  private async navigate(url: string): Promise<Page> {
     let lastError: string | undefined;
 
-    for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
-      if (attempt > 0) await rotateBrowser();
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+      if (attempt > 1) await closeBrowser();
 
       let page: Page | undefined;
       try {
         page = await newPage();
-        const resp = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT });
-        const status = resp?.status() ?? 0;
-        const title = await page.title();
-
-        if (status === 200 && !title.includes('Just a moment') && !title.includes('Forbidden')) {
-          return page;
-        }
-        lastError = `status=${status}, title="${title}"`;
+        const status = await outboundGoto('depop', page, url, NAV_TIMEOUT);
+        if (status === 200) return page;
+        lastError = `status=${status}`;
       } catch (err: any) {
+        if (err instanceof OutboundRefusedError) {
+          if (page) await page.close().catch(() => {});
+          throw err;
+        }
         lastError = err.message || String(err);
       }
 
-      console.error(`[depop] Attempt ${attempt + 1}/${MAX_RETRIES}: blocked (${lastError}). Rotating IP...`);
+      console.error(`[depop] Attempt ${attempt}/${MAX_ATTEMPTS} failed (${lastError})`);
       if (page) await page.close().catch(() => {});
     }
 
-    throw new Error(`All ${MAX_RETRIES} proxy attempts failed. Last: ${lastError}`);
+    throw new Error(`All ${MAX_ATTEMPTS} attempts failed. Last: ${lastError}`);
   }
 
   async search(params: SearchParams): Promise<SearchResult> {
@@ -94,7 +90,7 @@ export class DepopMarketplace extends BaseMarketplace {
         const url = new URL(SEARCH_PAGE);
         url.searchParams.set('q', query);
 
-        page = await this.navigateWithRetry(url.toString());
+        page = await this.navigate(url.toString());
         // SSR content is in the initial HTML, but wait briefly in case of hydration.
         await page.waitForSelector('a[href*="/products/"]', { timeout: 8000 }).catch(() => {});
 
@@ -165,7 +161,7 @@ export class DepopMarketplace extends BaseMarketplace {
     return withBrowserLock(async () => {
       let page: Page | undefined;
       try {
-        page = await this.navigateWithRetry(`${PRODUCT_URL}${slug}/`);
+        page = await this.navigate(`${PRODUCT_URL}${slug}/`);
 
         const data: DetailsPage = await page.evaluate(() => {
           const meta = (sel: string) =>

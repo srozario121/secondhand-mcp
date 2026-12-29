@@ -1,7 +1,12 @@
+import { OutboundRefusedError } from '../net/errors.js';
+import { MarketplaceName } from '../net/limits.js';
+import { outboundFetch } from '../net/outbound.js';
+
 export const IMAGE_SIZE_PX = { thumb: 400, standard: 800, full: 1600 } as const;
 export type ImageSize = keyof typeof IMAGE_SIZE_PX;
 
-const FETCH_BATCH_SIZE = 5;
+/** Each photo is a request that takes its turn, so more than a few would outlast the client's patience. */
+export const MAX_INLINE_PHOTOS = 3;
 const FETCH_TIMEOUT_MS = 10_000;
 
 // A real browser UA + Referer — eBay's CDN serves placeholder responses to
@@ -14,6 +19,12 @@ export interface FetchedImage {
   ok: boolean;
   data?: string;
   mimeType?: string;
+}
+
+export interface FetchedImages {
+  images: FetchedImage[];
+  /** Why fetching stopped early, when limits or a block did it. */
+  stoppedBy?: string;
 }
 
 /** Magic-byte sniff so we never base64 an HTML error page or 1x1 placeholder as an image. */
@@ -29,25 +40,28 @@ export function looksLikeImage(buf: Buffer): boolean {
   return false;
 }
 
-/** Fetches in batches, in listing order; a failed photo keeps its slot and url as `ok: false`. */
-export async function fetchImages(urls: string[]): Promise<FetchedImage[]> {
-  const fetched: FetchedImage[] = [];
-  for (let i = 0; i < urls.length; i += FETCH_BATCH_SIZE) {
-    const batch = urls.slice(i, i + FETCH_BATCH_SIZE);
-    const settled = await Promise.allSettled(batch.map(fetchImage));
-    settled.forEach((s, j) => fetched.push(s.status === 'fulfilled' ? s.value : { url: batch[j], ok: false }));
+/** Fetches one at a time, in listing order; a photo that failed or was never reached keeps its slot and url as `ok: false`. */
+export async function fetchImages(marketplace: MarketplaceName, urls: string[]): Promise<FetchedImages> {
+  const images: FetchedImage[] = urls.map((url) => ({ url, ok: false }));
+  for (const [i, url] of urls.slice(0, MAX_INLINE_PHOTOS).entries()) {
+    try {
+      images[i] = await fetchImage(marketplace, url);
+    } catch (error) {
+      if (error instanceof OutboundRefusedError) return { images, stoppedBy: error.message };
+    }
   }
-  return fetched;
+  return { images };
 }
 
-async function fetchImage(url: string): Promise<FetchedImage> {
-  const res = await fetch(url, {
+async function fetchImage(marketplace: MarketplaceName, url: string): Promise<FetchedImage> {
+  const res = await outboundFetch(marketplace, url, {
     headers: {
       'User-Agent': IMAGE_FETCH_UA,
       Referer: 'https://www.ebay.com/',
       Accept: 'image/avif,image/webp,image/png,image/*,*/*',
     },
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    timeoutMs: FETCH_TIMEOUT_MS,
+    expect: 'image',
   });
   if (!res.ok) return { url, ok: false };
   const mimeType = res.headers.get('content-type') || '';

@@ -5,6 +5,7 @@ import { getAllMarketplaces } from '../marketplaces/index.js';
 import { Listing, SearchParams } from '../types.js';
 import { stringArg } from './arguments.js';
 import { detailsSource, unsupportedDetails } from './listing-details.js';
+import { oneLine, visibleText } from './seller-text.js';
 import { ToolResult, errorResult, textResult } from './results.js';
 
 interface ResearchResult {
@@ -41,13 +42,13 @@ export async function researchSearch(args: unknown): Promise<ToolResult> {
 
 function researchResult(marketplace: string, listing: Listing): ResearchResult {
   const parts = [listing.price];
-  if (listing.condition) parts.push(listing.condition);
-  if (listing.location) parts.push(listing.location);
+  if (listing.condition) parts.push(oneLine(listing.condition));
+  if (listing.location) parts.push(oneLine(listing.location));
   parts.push(`on ${listing.marketplace}`);
-  if (listing.description) parts.push(listing.description);
+  if (listing.description) parts.push(visibleText(listing.description));
   return {
     id: `${marketplace}:${listing.id}`,
-    title: listing.title,
+    title: oneLine(listing.title),
     text: parts.join(' · '),
     url: listing.url,
   };
@@ -69,10 +70,10 @@ export async function researchFetch(args: unknown): Promise<ToolResult> {
       JSON.stringify({
         id,
         title:
-          details.title ||
-          details.description?.split('\n')[0]?.slice(0, TITLE_MAX_CHARS) ||
+          oneLine(details.title ?? '') ||
+          oneLine(details.description?.split('\n')[0] ?? '').slice(0, TITLE_MAX_CHARS) ||
           `Listing ${listingId} on ${marketplaceName}`,
-        text: details.description || '',
+        text: visibleText(details.description ?? ''),
         url: details.url,
         metadata: {
           marketplace: marketplaceName,
@@ -90,6 +91,7 @@ export async function researchFetch(args: unknown): Promise<ToolResult> {
           shipping: details.shipping,
           shippingOptions: details.shippingOptions,
           unavailable: details.unavailable,
+          note: details.note,
           optionAxes: details.optionAxes,
           optionValues: details.optionValues,
           priceRange: details.priceRange,

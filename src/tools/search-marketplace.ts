@@ -44,7 +44,8 @@ export async function searchMarketplace(args: unknown): Promise<ToolResult> {
 
   try {
     const result = await marketplace.search(searchParams);
-    return textResult(formatSingleResult(result, searchParams, includeImages));
+    const text = formatSingleResult(result, searchParams, includeImages);
+    return result.success ? textResult(text) : errorResult(text);
   } catch (error) {
     return errorResult(`Error searching ${marketplace.displayName}: ${error}`);
   }

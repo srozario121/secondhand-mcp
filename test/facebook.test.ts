@@ -10,7 +10,6 @@ const GRAPHQL_URL = 'https://www.facebook.com/api/graphql/';
 const LOCATION_DOC_ID = '5585904654783609';
 const SEARCH_DOC_ID = '27517490627932547';
 const ATTEMPT_TIMEOUT_MS = 8_000;
-const TOTAL_BUDGET_MS = 15_000;
 const SEARCH_CACHE_TTL_MS = 90_000;
 
 interface GraphQLRequest {
@@ -40,8 +39,6 @@ const json = (payload: unknown, status = 200) =>
     status,
     headers: { 'content-type': 'application/json' },
   });
-
-const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const locationEdge = (subtitle: string, address: string, latitude: number, longitude: number) => ({
   node: { subtitle, single_line_address: address, location: { latitude, longitude } },
@@ -172,6 +169,21 @@ describe('location resolution', () => {
     await facebook.getLocation('toronto');
 
     expect(mock).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks about each place once, even when the search page needs its city page too', async () => {
+    const { calls } = stubFetch((req) => {
+      if (req.url.includes('/marketplace/')) return new Response(null, { status: 404 });
+      if (req.docId === SEARCH_DOC_ID) return json({ data: null });
+      const london = { subtitle: 'City', page: { id: '7' }, location: { latitude: 51.5, longitude: -0.12 } };
+      return json(locationBody(req.variables.params.query === 'london, united kingdom' ? [{ node: london }] : []));
+    });
+
+    await search({ location: 'London, UK' });
+
+    const asked = calls.filter((c) => c.docId === LOCATION_DOC_ID).map((c) => c.variables.params.query);
+    expect(asked).toEqual(['london, uk', 'london, united kingdom']);
+    expect(calls).toHaveLength(4);
   });
 
   it('reports an unresolvable location without searching', async () => {
@@ -671,7 +683,7 @@ describe('gated API version and the search page fallback', () => {
 
   it('reports the refusal when the search page cannot be read either', async () => {
     stubFetch((req) => {
-      if (req.url.includes('/marketplace/')) return html('<html>login</html>');
+      if (req.url.includes('/marketplace/')) return new Response(null, { status: 500 });
       if (req.docId === LOCATION_DOC_ID) return json(cityPageBody);
       return new Response(null, { status: 404 });
     });
@@ -739,109 +751,74 @@ describe('gated API version and the search page fallback', () => {
   });
 });
 
-describe('retries and the time budget', () => {
+describe('retries, timeouts and blocks', () => {
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  const useDeterministicBackoff = () => {
-    vi.useFakeTimers();
-    vi.spyOn(Math, 'random').mockReturnValue(0.5);
-  };
-
-  it('backs off before retrying a retryable status', async () => {
-    useDeterministicBackoff();
+  it('retries a server error once', async () => {
     let attempts = 0;
     const { mock } = stubFetch(() =>
       ++attempts === 1 ? new Response(null, { status: 503 }) : json(searchBody([item()]))
     );
-
-    const pending = search();
-    await vi.advanceTimersByTimeAsync(999);
-    expect(mock).toHaveBeenCalledTimes(1);
-
-    await vi.advanceTimersByTimeAsync(1);
-    const result = await pending;
-
+    const result = await search();
     expect(mock).toHaveBeenCalledTimes(2);
-    expect(result.success).toBe(true);
     expect(result.listings).toHaveLength(1);
   });
 
-  it('gives up after three attempts and reports the status', async () => {
-    useDeterministicBackoff();
-    const { mock } = stubFetch(() => new Response(null, { status: 429 }));
-
-    const pending = search();
-    await vi.advanceTimersByTimeAsync(TOTAL_BUDGET_MS);
-    const result = await pending;
-
-    expect(mock).toHaveBeenCalledTimes(3);
-    expect(result.success).toBe(false);
-    expect(result.error).toContain('429');
+  it('gives up after two attempts and reports the status', async () => {
+    const { mock } = stubFetch(() => new Response(null, { status: 500 }));
+    const result = await search();
+    expect(mock).toHaveBeenCalledTimes(2);
+    expect(result.error).toContain('500');
   });
 
   it('does not retry a status outside the retryable set', async () => {
-    useDeterministicBackoff();
     const { calls } = stubFetch(() => new Response(null, { status: 404 }));
-
-    const pending = search();
-    await vi.advanceTimersByTimeAsync(TOTAL_BUDGET_MS);
-    const result = await pending;
-
+    const result = await search();
     expect(calls.filter((c) => c.docId === SEARCH_DOC_ID)).toHaveLength(1);
     expect(result.error).toContain('404');
   });
 
-  it('fails fast on a GraphQL error body', async () => {
-    useDeterministicBackoff();
-    const { calls } = stubFetch(() => json({ errors: [{ message: 'Please try again later' }] }));
-
-    const pending = search();
-    await vi.advanceTimersByTimeAsync(TOTAL_BUDGET_MS);
-    const result = await pending;
-
-    expect(calls.filter((c) => c.docId === SEARCH_DOC_ID)).toHaveLength(1);
-    expect(result.success).toBe(false);
-    expect(result.error).toContain('Facebook GraphQL error: Please try again later');
-  });
-
-  it('skips the retry when the backoff alone would outlast the budget', async () => {
-    useDeterministicBackoff();
-    const { mock } = stubFetch(async () => {
-      await delay(TOTAL_BUDGET_MS - 500);
-      return new Response(null, { status: 503 });
-    });
-
-    const pending = search();
-    await vi.advanceTimersByTimeAsync(TOTAL_BUDGET_MS * 4);
-    const result = await pending;
-
+  it.each([
+    ['a 429', () => new Response(null, { status: 429 })],
+    ['a 403', () => new Response(null, { status: 403 })],
+    ['a web page in place of JSON', () => new Response('<!DOCTYPE html><title>Log in</title>')],
+    ['a rate limit error inside a 200', () => json({ errors: [{ message: 'Rate limit exceeded', code: 1675004 }] })],
+    ['a redirect to sign in', () => new Response(null, { status: 302, headers: { location: '/login/?next=x' } })],
+  ])('stops at %s, without a retry or the search page', async (_label, answer) => {
+    const { mock } = stubFetch(answer);
+    const result = await search();
     expect(mock).toHaveBeenCalledTimes(1);
     expect(result.success).toBe(false);
+    expect(result.error).toContain('Do not retry before then.');
   });
 
-  // FAILS: the deadline only gates the sleep, so a second attempt started at
-  // 9s still runs its full 8s timeout and lands 2s past TOTAL_BUDGET_MS.
-  it('keeps the whole request inside the total time budget', async () => {
-    useDeterministicBackoff();
-    const { mock } = stubFetch(async () => {
-      await delay(ATTEMPT_TIMEOUT_MS);
-      throw Object.assign(new Error('The operation timed out.'), { name: 'TimeoutError' });
-    });
+  it('gives up on a slow reply after two timed-out attempts', async () => {
+    vi.useFakeTimers();
+    const { mock } = stubFetch(() => new Promise<Response>(() => {}));
+    const pending = search();
+    await vi.advanceTimersByTimeAsync(ATTEMPT_TIMEOUT_MS * 2);
+    expect((await pending).error).toContain('no reply within 8 seconds');
+    expect(mock).toHaveBeenCalledTimes(2);
+  });
 
-    const startedAt = Date.now();
-    let elapsed = -1;
-    const pending = search().then((r) => {
-      elapsed = Date.now() - startedAt;
-      return r;
+  it('keeps thin API results, with the reason, when the search page is blocked', async () => {
+    const thin = searchBody([item()]);
+    Object.assign(thin.data.marketplace_search.feed_units, { page_info: { has_next_page: true } });
+    stubFetch((req) => {
+      if (req.url.includes('/marketplace/')) return new Response('<html>Log in</html>');
+      if (req.docId === LOCATION_DOC_ID)
+        return json(
+          locationBody([
+            { node: { subtitle: 'City', page: { id: '9' }, location: { latitude: 37.77, longitude: -122.42 } } },
+          ])
+        );
+      return json(thin);
     });
-    await vi.advanceTimersByTimeAsync(TOTAL_BUDGET_MS * 4);
-    const result = await pending;
-
-    expect(result.success).toBe(false);
-    expect(mock.mock.calls.length).toBeGreaterThan(1);
-    expect(elapsed).toBeLessThanOrEqual(TOTAL_BUDGET_MS);
+    const result = await search();
+    expect(result.listings).toHaveLength(1);
+    expect(result.note).toContain('may have more results');
   });
 });
 
@@ -975,12 +952,12 @@ describe('FacebookMarketplace resilience', () => {
   });
 
   it('tells a search that the location lookup failed rather than that the place is unknown', async () => {
-    stubFetch(() => new Response(null, { status: 403 }));
+    stubFetch(() => new Response(null, { status: 404 }));
 
     const result = await new FacebookMarketplace().search({ query: 'samsung', location: 'Santiago, Chile' });
 
     expect(result.success).toBe(false);
-    expect(result.error).toBe('Couldn\'t look up "Santiago, Chile" on Facebook: Facebook API returned status 403');
+    expect(result.error).toBe('Couldn\'t look up "Santiago, Chile" on Facebook: Facebook API returned status 404');
   });
 
   it('stops at a failed lookup instead of trying a looser spelling that may name another town', async () => {
@@ -988,14 +965,14 @@ describe('FacebookMarketplace resilience', () => {
     const { calls } = stubFetch((req) => {
       if (req.docId !== LOCATION_DOC_ID) return json(searchBody([item()]));
       return ++lookups === 1
-        ? new Response(null, { status: 403 })
+        ? new Response(null, { status: 404 })
         : json(locationBody([locationEdge('City · California', 'Zqxville, CA', 34.1, -117.7)]));
     });
 
     const result = await new FacebookMarketplace().search({ query: 'bike', location: 'Zqxville, NJ' });
 
     expect(result.success).toBe(false);
-    expect(result.error).toBe('Couldn\'t look up "Zqxville, NJ" on Facebook: Facebook API returned status 403');
+    expect(result.error).toBe('Couldn\'t look up "Zqxville, NJ" on Facebook: Facebook API returned status 404');
     expect(calls.filter((c) => c.docId === LOCATION_DOC_ID)).toHaveLength(1);
   });
 

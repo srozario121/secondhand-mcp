@@ -335,7 +335,7 @@ describe('search_marketplace arguments', () => {
   });
 
   it('keeps photo counts rather than URLs when includeImages is the string "false"', async () => {
-    h.impl.facebook = { search: () => ok('facebook', [listing({ images: ['https://cdn/1.jpg'] })]) };
+    h.impl.facebook = { search: () => ok('facebook', [listing({ images: ['https://i.ebayimg.com/1.jpg'] })]) };
     const text = textOf(await call('search_marketplace', { query: 'chair', includeImages: 'false' }));
     expect(text).toContain('📷 Main photo only; open the listing for any others');
   });
@@ -440,9 +440,9 @@ describe('search_marketplace results', () => {
   });
 
   it('prints image URLs only when includeImages is set', async () => {
-    h.impl.facebook = { search: () => ok('facebook', [listing({ images: ['https://cdn/1.jpg'] })]) };
+    h.impl.facebook = { search: () => ok('facebook', [listing({ images: ['https://i.ebayimg.com/1.jpg'] })]) };
     const text = textOf(await call('search_marketplace', { query: 'chair', includeImages: true }));
-    expect(text).toContain('🖼️ Images: https://cdn/1.jpg');
+    expect(text).toContain('🖼️ Images: https://i.ebayimg.com/1.jpg');
     expect(text).not.toContain('📷');
   });
 
@@ -453,10 +453,10 @@ describe('search_marketplace results', () => {
     expect(textOf(res)).toBe('No listings found for "unobtainium" in Reno, NV');
   });
 
-  it('renders a marketplace-reported failure without flagging a tool error', async () => {
+  it('flags a marketplace-reported failure as a tool error', async () => {
     h.impl.ebay = { search: () => ({ marketplace: 'ebay', success: false, listings: [], error: 'rate limited' }) };
     const res = await call('search_marketplace', { query: 'chair', marketplace: 'ebay' });
-    expect(res.isError).toBeUndefined();
+    expect(res.isError).toBe(true);
     expect(textOf(res)).toBe('❌ ebay: rate limited');
   });
 
@@ -647,7 +647,7 @@ describe('get_listing_details', () => {
           seller: 'woodshop',
           deliveryTypes: ['pickup', 'shipping'],
           isShippingOffered: true,
-          images: ['https://cdn/1.jpg', 'https://cdn/2.jpg'],
+          images: ['https://i.ebayimg.com/1.jpg', 'https://i.ebayimg.com/2.jpg'],
           url: 'https://ebay/1',
         }),
     };
@@ -659,8 +659,8 @@ describe('get_listing_details', () => {
     expect(text).toContain('🚚 Delivery: pickup, shipping');
     expect(text).toContain('📦 Shipping available');
     expect(text).toContain('🖼️ Photos (2, full) — full-resolution CDN URLs');
-    expect(text).toContain('1. https://cdn/1.jpg#1600');
-    expect(text).toContain('![Photo 2](https://cdn/2.jpg#1600)');
+    expect(text).toContain('1. https://i.ebayimg.com/1.jpg#1600');
+    expect(text).toContain('![Photo 2](https://i.ebayimg.com/2.jpg#1600)');
   });
 
   it.each([
@@ -668,11 +668,11 @@ describe('get_listing_details', () => {
     ['standard', 800],
     ['full', 1600],
   ] as const)('asks the resizer for %s at %ipx', async (imageSize, px) => {
-    h.impl.ebay = { details: () => details({ images: ['https://cdn/1.jpg'] }) };
+    h.impl.ebay = { details: () => details({ images: ['https://i.ebayimg.com/1.jpg'] }) };
     const text = textOf(
       await call('get_listing_details', { listingId: '1', marketplace: 'ebay', imageSize }),
     );
-    expect(h.resizeCalls).toEqual([['https://cdn/1.jpg', px]]);
+    expect(h.resizeCalls).toEqual([['https://i.ebayimg.com/1.jpg', px]]);
     expect(text).toContain(`(1, ${imageSize})`);
   });
 
@@ -681,9 +681,9 @@ describe('get_listing_details', () => {
     ['inline', 800],
   ] as const)('defaults %s mode to %ipx when no imageSize is given', async (imageMode, px) => {
     vi.stubGlobal('fetch', vi.fn(async () => jpegResponse()));
-    h.impl.ebay = { details: () => details({ images: ['https://cdn/1.jpg'] }) };
+    h.impl.ebay = { details: () => details({ images: ['https://i.ebayimg.com/1.jpg'] }) };
     await call('get_listing_details', { listingId: '1', marketplace: 'ebay', imageMode });
-    expect(h.resizeCalls).toEqual([['https://cdn/1.jpg', px]]);
+    expect(h.resizeCalls).toEqual([['https://i.ebayimg.com/1.jpg', px]]);
   });
 
   it('caps photos with maxImages and reports the total', async () => {
@@ -704,11 +704,11 @@ describe('get_listing_details', () => {
   it('returns base64 image blocks for the deprecated includeImages alias', async () => {
     const fetchMock = vi.fn(async () => jpegResponse());
     vi.stubGlobal('fetch', fetchMock);
-    h.impl.ebay = { details: () => details({ images: ['https://cdn/1.jpg', 'https://cdn/2.jpg'] }) };
+    h.impl.ebay = { details: () => details({ images: ['https://i.ebayimg.com/1.jpg', 'https://i.ebayimg.com/2.jpg'] }) };
 
     const res = await call('get_listing_details', { listingId: '1', marketplace: 'ebay', includeImages: true });
 
-    expect(fetchMock.mock.calls.map((c: any[]) => c[0])).toEqual(['https://cdn/1.jpg#800', 'https://cdn/2.jpg#800']);
+    expect(fetchMock.mock.calls.map((c: any[]) => String(c[0]))).toEqual(['https://i.ebayimg.com/1.jpg#800', 'https://i.ebayimg.com/2.jpg#800']);
     const init = (fetchMock.mock.calls[0] as any[])[1];
     expect(init.headers['User-Agent']).toContain('Mozilla/5.0');
     expect(init.headers.Referer).toBe('https://www.ebay.com/');
@@ -722,7 +722,7 @@ describe('get_listing_details', () => {
   it('lets an explicit imageMode override includeImages', async () => {
     const fetchMock = vi.fn(async () => jpegResponse());
     vi.stubGlobal('fetch', fetchMock);
-    h.impl.ebay = { details: () => details({ images: ['https://cdn/1.jpg'] }) };
+    h.impl.ebay = { details: () => details({ images: ['https://i.ebayimg.com/1.jpg'] }) };
     const res = await call('get_listing_details', {
       listingId: '1',
       marketplace: 'ebay',
@@ -734,43 +734,43 @@ describe('get_listing_details', () => {
   });
 
   it('lists the photos it could not fetch alongside the ones it could', async () => {
-    const fetchMock = vi.fn(async (url: string) =>
-      url.startsWith('https://cdn/2')
+    const fetchMock = vi.fn(async (url: URL) =>
+      String(url).startsWith('https://i.ebayimg.com/2')
         ? new Response('<html>blocked</html>', { status: 200, headers: { 'content-type': 'text/html' } })
         : jpegResponse(),
     );
     vi.stubGlobal('fetch', fetchMock);
-    h.impl.ebay = { details: () => details({ images: ['https://cdn/1.jpg', 'https://cdn/2.jpg'] }) };
+    h.impl.ebay = { details: () => details({ images: ['https://i.ebayimg.com/1.jpg', 'https://i.ebayimg.com/2.jpg'] }) };
 
     const res = await call('get_listing_details', { listingId: '1', marketplace: 'ebay', imageMode: 'inline' });
     expect(res.content.filter((c) => c.type === 'image')).toHaveLength(1);
     const text = textOf(res);
     expect(text).toContain('🖼️ 1 of 2 photo(s) inline (standard)');
     expect(text).toContain('1 photo(s) could not be fetched server-side');
-    expect(text).toContain('https://cdn/2.jpg#800');
+    expect(text).toContain('https://i.ebayimg.com/2.jpg#800');
   });
 
   it('lists a photo whose fetch timed out among the ones to fetch directly', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (url: string) => {
-        if (url.startsWith('https://cdn/2')) throw Object.assign(new Error('timed out'), { name: 'TimeoutError' });
+      vi.fn(async (url: URL) => {
+        if (String(url).startsWith('https://i.ebayimg.com/2')) throw Object.assign(new Error('timed out'), { name: 'TimeoutError' });
         return jpegResponse();
       }),
     );
-    h.impl.ebay = { details: () => details({ images: ['https://cdn/1.jpg', 'https://cdn/2.jpg'] }) };
+    h.impl.ebay = { details: () => details({ images: ['https://i.ebayimg.com/1.jpg', 'https://i.ebayimg.com/2.jpg'] }) };
 
     const text = textOf(await call('get_listing_details', { listingId: '1', marketplace: 'ebay', imageMode: 'inline' }));
 
     expect(text).toContain('1 photo(s) could not be fetched server-side');
-    expect(text).toContain('1. https://cdn/2.jpg#800');
+    expect(text).toContain('1. https://i.ebayimg.com/2.jpg#800');
   });
 
   it('returns the listing without photos when maxImages is 0', async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
     h.impl.ebay = {
-      details: () => details({ description: 'Oak desk', images: ['https://cdn/1.jpg', 'https://cdn/2.jpg'] }),
+      details: () => details({ description: 'Oak desk', images: ['https://i.ebayimg.com/1.jpg', 'https://i.ebayimg.com/2.jpg'] }),
     };
 
     const text = textOf(
@@ -779,7 +779,7 @@ describe('get_listing_details', () => {
 
     expect(text).toContain('**Description:** Oak desk');
     expect(text).toContain('📷 2 photos, not included (maxImages is 0)');
-    expect(text).not.toContain('https://cdn/');
+    expect(text).not.toContain('https://i.ebayimg.com/');
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -800,7 +800,7 @@ describe('get_listing_details', () => {
           }),
       ),
     );
-    h.impl.ebay = { details: () => details({ images: ['https://cdn/1.jpg'] }) };
+    h.impl.ebay = { details: () => details({ images: ['https://i.ebayimg.com/1.jpg'] }) };
     const res = await call('get_listing_details', { listingId: '1', marketplace: 'ebay', imageMode: 'inline' });
     expect(res.content.filter((c) => c.type === 'image')).toHaveLength(0);
     expect(textOf(res)).toContain('Server-side image fetch failed for all photos');
@@ -813,13 +813,13 @@ describe('get_listing_details', () => {
         throw new Error('ECONNRESET');
       }),
     );
-    h.impl.ebay = { details: () => details({ images: ['https://cdn/1.jpg', 'https://cdn/2.jpg'] }) };
+    h.impl.ebay = { details: () => details({ images: ['https://i.ebayimg.com/1.jpg', 'https://i.ebayimg.com/2.jpg'] }) };
     const res = await call('get_listing_details', { listingId: '1', marketplace: 'ebay', imageMode: 'inline' });
     const text = textOf(res);
     expect(res.content.filter((c) => c.type === 'image')).toHaveLength(0);
     expect(text).toContain('⚠️ Server-side image fetch failed for all photos');
-    expect(text).toContain('1. https://cdn/1.jpg#800');
-    expect(text).toContain('2. https://cdn/2.jpg#800');
+    expect(text).toContain('1. https://i.ebayimg.com/1.jpg#800');
+    expect(text).toContain('2. https://i.ebayimg.com/2.jpg#800');
   });
 
   it('returns an error result when the marketplace throws', async () => {
@@ -975,7 +975,7 @@ describe('fetch (deep research)', () => {
           description: 'Blue chair, good condition\nPickup only',
           location: 'Oakland, CA',
           seller: 'jane',
-          images: ['https://cdn/1.jpg'],
+          images: ['https://i.ebayimg.com/1.jpg'],
           deliveryTypes: ['pickup'],
           isShippingOffered: false,
           url: 'https://fb/99',
@@ -991,7 +991,7 @@ describe('fetch (deep research)', () => {
         marketplace: 'facebook',
         location: 'Oakland, CA',
         seller: 'jane',
-        images: ['https://cdn/1.jpg'],
+        images: ['https://i.ebayimg.com/1.jpg'],
         deliveryTypes: ['pickup'],
         isShippingOffered: false,
       },
@@ -1048,7 +1048,7 @@ const bodyResponse = (bytes: number[], init: ResponseInit = {}) =>
 
 const inlineOne = async (bytes: number[], init?: ResponseInit) => {
   vi.stubGlobal('fetch', vi.fn(async () => bodyResponse(bytes, init)));
-  h.impl.ebay = { details: () => details({ images: ['https://cdn/1.jpg'] }) };
+  h.impl.ebay = { details: () => details({ images: ['https://i.ebayimg.com/1.jpg'] }) };
   return call('get_listing_details', { listingId: '1', marketplace: 'ebay', imageMode: 'inline' });
 };
 
@@ -1096,7 +1096,7 @@ describe('inline image magic-byte sniffing', () => {
 
   it('rejects image bytes served without a content-type', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array(PNG_BYTES), { status: 200 })));
-    h.impl.ebay = { details: () => details({ images: ['https://cdn/1.jpg'] }) };
+    h.impl.ebay = { details: () => details({ images: ['https://i.ebayimg.com/1.jpg'] }) };
     const res = await call('get_listing_details', { listingId: '1', marketplace: 'ebay', imageMode: 'inline' });
     expect(res.content.filter((c) => c.type === 'image')).toHaveLength(0);
     expect(textOf(res)).toContain('⚠️ Server-side image fetch failed for all photos');
@@ -1106,43 +1106,54 @@ describe('inline image magic-byte sniffing', () => {
     const res = await inlineOne(PNG_BYTES, { status: 502 });
     expect(res.content.filter((c) => c.type === 'image')).toHaveLength(0);
     expect(textOf(res)).toContain('⚠️ Server-side image fetch failed for all photos');
-    expect(textOf(res)).toContain('1. https://cdn/1.jpg#800');
+    expect(textOf(res)).toContain('1. https://i.ebayimg.com/1.jpg#800');
   });
 });
 
-describe('inline image batching', () => {
-  const pngFor = (n: number) => [...PNG_BYTES.slice(0, 12), n];
+describe('inline image limits', () => {
+  const inline = (images: string[]) => {
+    h.impl.ebay = { details: () => details({ images }) };
+    return call('get_listing_details', { listingId: '1', marketplace: 'ebay', imageMode: 'inline' });
+  };
 
-  it('fetches five at a time and returns the images in listing order', async () => {
-    const urls = Array.from({ length: 7 }, (_, i) => `https://cdn/${i}.jpg`);
+  it('fetches three photos, one at a time, and links the rest', async () => {
+    let running = 0;
     const seen: string[] = [];
-    let release!: () => void;
-    const firstBatchGate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (url: string) => {
-        seen.push(url);
-        if (seen.length <= 5) await firstBatchGate;
-        return bodyResponse(pngFor(urls.indexOf(url.replace('#800', ''))));
+      vi.fn(async (url: URL) => {
+        expect(++running).toBe(1);
+        seen.push(String(url));
+        await new Promise((resolve) => setTimeout(resolve, 2));
+        running--;
+        return bodyResponse(PNG_BYTES);
       }),
     );
-    h.impl.ebay = { details: () => details({ images: urls }) };
 
-    const pending = call('get_listing_details', { listingId: '1', marketplace: 'ebay', imageMode: 'inline' });
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    const midflight = [...seen];
-    release();
-    const res = await pending;
+    const res = await inline([1, 2, 3, 4, 5].map((n) => `https://i.ebayimg.com/${n}.jpg`));
 
-    expect(midflight).toEqual(urls.slice(0, 5).map((u) => `${u}#800`));
-    expect(seen).toHaveLength(7);
-    expect(res.content.filter((c) => c.type === 'image').map((c) => c.data)).toEqual(
-      urls.map((_, i) => Buffer.from(pngFor(i)).toString('base64')),
-    );
-    expect(textOf(res)).toContain('🖼️ 7 of 7 photo(s) inline (standard)');
+    expect(seen).toEqual([1, 2, 3].map((n) => `https://i.ebayimg.com/${n}.jpg#800`));
+    expect(res.content.filter((c) => c.type === 'image')).toHaveLength(3);
+    expect(textOf(res)).toContain('https://i.ebayimg.com/5.jpg#800');
   });
+
+  it('stops at a block and says when to try again', async () => {
+    const fetchMock = vi.fn(async () => new Response('no', { status: 403 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const res = await inline(['https://i.ebayimg.com/1.jpg', 'https://i.ebayimg.com/2.jpg']);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(textOf(res)).toContain('Do not retry before then.');
+  });
+
+  it.each(['http://169.254.169.254/latest/meta-data', 'https://127.0.0.1/x', 'file:///etc/passwd', 'https://evil.example/a.jpg'])(
+    'never requests a photo at %s',
+    async (url) => {
+      const fetchMock = vi.fn();
+      vi.stubGlobal('fetch', fetchMock);
+      await inline([url]);
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('single-marketplace result formatting', () => {
@@ -1198,10 +1209,10 @@ describe('all-marketplace result formatting', () => {
 
   it('prints image URLs instead of counts when includeImages is set', async () => {
     h.impl.facebook = {
-      search: () => ok('facebook', [listing({ images: ['https://cdn/1.jpg', 'https://cdn/2.jpg'] })]),
+      search: () => ok('facebook', [listing({ images: ['https://i.ebayimg.com/1.jpg', 'https://i.ebayimg.com/2.jpg'] })]),
     };
     const text = textOf(await call('search_marketplace', { query: 'chair', marketplace: 'all', includeImages: true }));
-    expect(text).toContain('    🖼️ Images: https://cdn/1.jpg , https://cdn/2.jpg');
+    expect(text).toContain('    🖼️ Images: https://i.ebayimg.com/1.jpg , https://i.ebayimg.com/2.jpg');
     expect(text).not.toContain('📷');
   });
 });

@@ -321,18 +321,14 @@ describe('search', () => {
     expect(await new PoshmarkMarketplace().search({ query: 'x' })).toMatchObject({ success: true, listings: [], totalFound: 0 });
   });
 
-  it('asks again after a challenge page answered with a 200', async () => {
-    const urls = stubFetch(text('<html>Just a moment...</html>', 200), json({ data: [post()] }));
+  it.each([
+    ['a challenge page answered with a 200', text('<html>Just a moment...</html>', 200)],
+    ['a refusal', text('blocked', 403)],
+  ])('stops at %s', async (_label, answer) => {
+    const urls = stubFetch(answer, json({ data: [post()] }));
     const result = await new PoshmarkMarketplace().search({ query: 'x' });
-    expect(urls).toHaveLength(2);
-    expect(result.success).toBe(true);
-  });
-
-  it('asks again after a refusal and serves the second answer', async () => {
-    const urls = stubFetch(text('blocked', 403), json({ data: [post()] }));
-    const result = await new PoshmarkMarketplace().search({ query: 'x' });
-    expect(urls).toHaveLength(2);
-    expect(result.listings).toHaveLength(1);
+    expect(urls).toHaveLength(1);
+    expect(result.error).toContain('Do not retry before then.');
   });
 
   it('reports the last error after both attempts fail', async () => {
@@ -377,7 +373,7 @@ describe('listing details', () => {
     stubFetch(json({}));
     await expect(new PoshmarkMarketplace().getListingDetails(ID)).rejects.toThrow('Last: unexpected response shape');
     stubFetch(text('blocked', 403));
-    await expect(new PoshmarkMarketplace().getListingDetails(ID)).rejects.toThrow('All 2 attempts failed. Last: status=403');
+    await expect(new PoshmarkMarketplace().getListingDetails(ID)).rejects.toThrow('poshmark turned the request away (status 403)');
   });
 });
 

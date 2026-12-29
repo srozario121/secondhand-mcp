@@ -6,7 +6,7 @@
 
 export interface GraphQLResponse<T> {
   data?: T | null;
-  errors?: Array<{ message?: string }>;
+  errors?: Array<{ message?: string; code?: number }>;
 }
 
 export interface Coordinates {

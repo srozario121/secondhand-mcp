@@ -5,22 +5,18 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('followShareLink', () => {
   it('reads where the link redirects without following it', async () => {
-    const cancel = vi.fn(async () => {});
-    const fetchMock = vi.fn(async () => ({
-      status: 301,
-      headers: new Headers({ location: 'https://www.ebay.co.uk/itm/405972270309?var=&media=COPY' }),
-      body: { cancel },
-    }));
+    const location = 'https://www.ebay.co.uk/itm/405972270309?var=&media=COPY';
+    const fetchMock = vi.fn(async () => new Response(null, { status: 301, headers: { location } }));
     vi.stubGlobal('fetch', fetchMock);
 
     const target = await followShareLink('https://ebay.io/m/j83XnV');
 
     expect(target).toEqual({ kind: 'listing', legacyId: '405972270309' });
     expect(fetchMock).toHaveBeenCalledWith(
-      'https://ebay.io/m/j83XnV',
+      new URL('https://ebay.io/m/j83XnV'),
       expect.objectContaining({ redirect: 'manual', signal: expect.any(AbortSignal) })
     );
-    expect(cancel).toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it.each([

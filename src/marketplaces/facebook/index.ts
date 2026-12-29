@@ -14,6 +14,7 @@
  */
 
 import { BaseMarketplace } from '../base.js';
+import { OutboundRefusedError } from '../../net/errors.js';
 import { inOrder, reordersListings } from '../listing-order.js';
 import { Listing, SearchParams, SearchResult, ListingDetails, LocationCoordinates } from '../../types.js';
 import { getListingDetails } from './details.js';
@@ -74,9 +75,16 @@ export class FacebookMarketplace extends BaseMarketplace {
       }
 
       const graph = await searchGraphQL(query, coords, matches, prices, radiusMiles, showSold);
-      const page = needsSearchPage(graph, matches)
-        ? await this.searchViaPage(location, coords, query, matches, prices, showSold, radiusMiles)
-        : null;
+      let page: Listing[] | null = null;
+      let note: string | undefined;
+      if (needsSearchPage(graph, matches)) {
+        try {
+          page = await this.searchViaPage(location, coords, query, matches, prices, showSold, radiusMiles);
+        } catch (error) {
+          if (graph.kind === 'failed' || graph.reading.listings.length === 0) throw error;
+          note = `Facebook may have more results than these. ${(error as Error).message}`;
+        }
+      }
 
       const answer = chooseAnswer(graph, page);
       if (answer.kind === 'unreadable') {
@@ -87,6 +95,7 @@ export class FacebookMarketplace extends BaseMarketplace {
       if (answer.kind === 'failed') throw answer.error;
 
       const result = this.found(inOrder(answer.listings, sort).slice(0, limit));
+      if (note) return { ...result, note };
       this.remember(cacheKey, result);
       return result;
     } catch (error) {
@@ -149,6 +158,7 @@ export class FacebookMarketplace extends BaseMarketplace {
       }
       return parseListings(edges, limit, showSold);
     } catch (err) {
+      if (err instanceof OutboundRefusedError) throw err;
       console.error('[facebook] search page fallback failed:', err instanceof Error ? err.message : err);
       return null;
     }

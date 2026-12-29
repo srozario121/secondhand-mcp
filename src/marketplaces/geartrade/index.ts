@@ -6,6 +6,8 @@
  */
 
 import { BaseMarketplace } from '../base.js';
+import { OutboundRefusedError } from '../../net/errors.js';
+import { outboundFetch } from '../../net/outbound.js';
 import { Listing, ListingDetails, SearchParams, SearchResult } from '../../types.js';
 import { Card, cardListing, listingRefFrom, productDetails, productFrom, productListings, searchPage } from './parse.js';
 import { PAGE_SIZE, SITE, searchUrl, storefrontConditions } from './query.js';
@@ -80,7 +82,7 @@ export class GeartradeMarketplace extends BaseMarketplace {
     try {
       return productListings(await this.product(card.handle, deadline), card.handle, params);
     } catch (error) {
-      if (deadline.aborted) throw error;
+      if (deadline.aborted || error instanceof OutboundRefusedError) throw error;
       return [];
     }
   }
@@ -90,8 +92,7 @@ export class GeartradeMarketplace extends BaseMarketplace {
   }
 
   private async get(url: URL, deadline: AbortSignal | undefined, accept: string): Promise<string> {
-    const timeouts = [AbortSignal.timeout(REQUEST_TIMEOUT_MS), ...(deadline ? [deadline] : [])];
-    const response = await fetch(url, { headers: { Accept: accept }, signal: AbortSignal.any(timeouts) });
+    const response = await outboundFetch('geartrade', url, { headers: { Accept: accept }, timeoutMs: REQUEST_TIMEOUT_MS, signal: deadline });
     if (!response.ok) throw new Error(`Geartrade returned ${response.status}`);
     return response.text();
   }

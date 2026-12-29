@@ -137,7 +137,7 @@ describe('facebook retry exhaustion', () => {
       await vi.advanceTimersByTimeAsync(20_000);
       const result = await pending;
 
-      expect(mock).toHaveBeenCalledTimes(3);
+      expect(mock).toHaveBeenCalledTimes(2);
       expect(result.success).toBe(false);
       expect(result.error).toContain('Facebook request failed');
     } finally {

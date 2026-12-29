@@ -31,7 +31,6 @@ async function loadRegistry({
       throw new Error('no browser in tests');
     },
     closeBrowser: async () => {},
-    rotateBrowser: async () => {},
     withBrowserLock: async (fn: () => Promise<unknown>) => fn(),
   }));
   return import('../src/marketplaces/index.js');
@@ -75,23 +74,12 @@ beforeEach(() => {
 });
 
 describe('initializeMarketplaces', () => {
-  it('registers every known marketplace when MARKETPLACES is unset', async () => {
+  it('registers only Facebook and eBay when MARKETPLACES is unset', async () => {
     const registry = await loadRegistry();
     registry.initializeMarketplaces();
 
-    expect(registry.listMarketplaceNames()).toEqual(['facebook', 'ebay', 'depop', 'poshmark']);
-    expect(registry.getAllMarketplaces().map((m) => m.displayName)).toEqual([
-      'Facebook Marketplace',
-      'eBay',
-      'Depop',
-      'Poshmark',
-    ]);
-    expect(registry.getAllMarketplaces().map((m) => m.requiresAuth)).toEqual([
-      false,
-      true,
-      false,
-      false,
-    ]);
+    expect(registry.listMarketplaceNames()).toEqual(['facebook', 'ebay']);
+    expect(registry.getAllMarketplaces().map((m) => m.requiresAuth)).toEqual([false, true]);
     expect(warnings).toEqual([]);
   });
 
@@ -105,8 +93,9 @@ describe('initializeMarketplaces', () => {
   it('registers an opt-in marketplace only when MARKETPLACES names it', async () => {
     const byDefault = await loadRegistry();
     byDefault.initializeMarketplaces();
-    expect(byDefault.listMarketplaceNames()).not.toContain('sidelineswap');
-    expect(byDefault.listMarketplaceNames()).not.toContain('geartrade');
+    for (const name of ['depop', 'poshmark', 'sidelineswap', 'geartrade']) {
+      expect(byDefault.listMarketplaceNames()).not.toContain(name);
+    }
 
     const named = await loadRegistry({ marketplaces: 'facebook,sidelineswap,geartrade' });
     named.initializeMarketplaces();
@@ -134,7 +123,7 @@ describe('initializeMarketplaces', () => {
   });
 
   it('skips only Depop when Chrome is not found, since Poshmark needs no browser', async () => {
-    const registry = await loadRegistry({ chrome: null });
+    const registry = await loadRegistry({ chrome: null, marketplaces: 'facebook,ebay,depop,poshmark' });
     registry.initializeMarketplaces();
 
     expect(registry.listMarketplaceNames()).toEqual(['facebook', 'ebay', 'poshmark']);
@@ -203,7 +192,7 @@ describe('registerMarketplace', () => {
     const replacement = stub('ebay');
     registry.registerMarketplace(replacement);
 
-    expect(registry.listMarketplaceNames()).toEqual(['facebook', 'ebay', 'depop', 'poshmark']);
+    expect(registry.listMarketplaceNames()).toEqual(['facebook', 'ebay']);
     expect(registry.getMarketplace('ebay')).toBe(replacement);
     expect(registry.getAllMarketplaces()[1]).toBe(replacement);
   });

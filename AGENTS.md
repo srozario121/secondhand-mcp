@@ -18,12 +18,14 @@ Build and tests must both pass before you finish.
 ## Layout
 
 - `src/marketplaces/`: one folder or file per marketplace, registered in `index.ts`. For a new one, copy `sidelineswap/`.
+- `src/net/`: rate limits, and `outbound.ts`, the only file that may make a network request.
 - `src/tools/`: one handler per MCP tool. `definitions.ts` holds the descriptions the assistant reads, and `format.ts` the text it gets back.
 - `src/types.ts`: the types shared by every marketplace.
 - `test/`: Vitest tests, with saved responses in `test/fixtures/`.
 
 ## Code
 
+- Make requests with `outboundFetch` or `outboundGoto`, so they are rate limited, and rethrow an `OutboundRefusedError` instead of retrying it. A new site's hosts go in `outbound.ts` and its limits in `limits.ts`.
 - This is an ES module project, so relative imports end in `.js`.
 - Prefer small named functions and constants. Comment only what the code can't show, such as a quirk of a site's response.
 - Treat every field in a site's response as optional. Skip a row you can't read, but return an error if the site sent rows and none could be read.
