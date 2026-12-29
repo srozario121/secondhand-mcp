@@ -277,9 +277,9 @@ describe('Geartrade search', () => {
   });
 
   it('keeps earlier results when a later page fails', async () => {
-    serve((page) => (page === 1 ? html(searchHtml) : html('', 429)));
+    serve((page) => (page === 1 ? html(searchHtml) : html('', 500)));
     const result = await geartrade.search({ query: 'skis' });
-    expect(result).toMatchObject({ success: true, note: 'Later results failed: Error: Geartrade returned 429' });
+    expect(result).toMatchObject({ success: true, note: 'Later results failed: Error: Geartrade returned 500' });
     expect(result.listings).toHaveLength(3);
   });
 
@@ -322,7 +322,7 @@ describe('Geartrade search', () => {
   });
 
   it.each([
-    ['an HTTP error', () => html('', 403), 'Geartrade returned 403'],
+    ['an HTTP error', () => html('', 404), 'Geartrade returned 404'],
     ['a block page', () => html('<html>Access denied</html>'), 'unexpected search page'],
   ])('reports %s', async (_label, reply, message) => {
     serve(reply);

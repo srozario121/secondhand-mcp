@@ -106,6 +106,8 @@ export interface ListingDetails {
   listedAt?: string;
   availability?: ListingAvailability;
   unavailable?: ListingPart[];
+  /** Why a part is missing and when to ask for it again. */
+  note?: string;
   /** What a multi-variation listing's options differ by, e.g. ['Size', 'Color']. */
   optionAxes?: string[];
   /** Every value each axis takes across all options. */

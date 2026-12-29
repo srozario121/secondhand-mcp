@@ -25,12 +25,12 @@ const marketplaces: Map<string, Marketplace> = new Map();
 const defaultMarketplaces: Record<string, () => Marketplace> = {
   facebook: () => new FacebookMarketplace(),
   ebay: () => new EbayMarketplace(),
-  depop: () => new DepopMarketplace(),
-  poshmark: () => new PoshmarkMarketplace(),
 };
 
-// Niche sources stay off unless named in MARKETPLACES, so they don't slow down every "all" search.
+// Everything else stays off unless named in MARKETPLACES, so an unused scraper or headless Chrome never runs.
 const optInMarketplaces: Record<string, () => Marketplace> = {
+  depop: () => new DepopMarketplace(),
+  poshmark: () => new PoshmarkMarketplace(),
   sidelineswap: () => new SidelineSwapMarketplace(),
   geartrade: () => new GeartradeMarketplace(),
 };

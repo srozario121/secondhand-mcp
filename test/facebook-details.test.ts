@@ -64,20 +64,10 @@ const getDetails = (listingId = '9182736') =>
   new FacebookMarketplace().getListingDetails(listingId);
 
 describe('detail requests', () => {
-  it('issues both detail calls, in parallel, before either answers', async () => {
-    let release!: (response: Response) => void;
-    const held = new Promise<Response>((resolve) => {
-      release = resolve;
-    });
-    const { mock, calls } = stubFetch(({ docId }) =>
-      docId === PHOTOS_DOC_ID ? held : json(detailsBody(infoTarget()))
-    );
+  it('asks for the photos and the info, one request each', async () => {
+    const { calls } = stubDetails(photosTarget([photo('https://scontent.fb.com/a.jpg')]), infoTarget());
 
-    const pending = getDetails();
-    expect(mock).toHaveBeenCalledTimes(2);
-
-    release(json(detailsBody(photosTarget([photo('https://scontent.fb.com/a.jpg')]))));
-    const details = await pending;
+    const details = await getDetails();
 
     expect(calls.map((c) => c.docId).sort()).toEqual([INFO_DOC_ID, PHOTOS_DOC_ID].sort());
     expect(calls.every((c) => c.url === GRAPHQL_URL)).toBe(true);

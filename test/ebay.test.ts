@@ -528,14 +528,14 @@ describe('EbayMarketplace.search pagination', () => {
 
 describe('EbayMarketplace.search failures', () => {
   it('surfaces the status and body of a failed first page', async () => {
-    install({ search: () => new Response('rate limit exceeded', { status: 429 }) });
+    install({ search: () => new Response('no such filter', { status: 400 }) });
 
     const result = await market().search({ query: 'lamp' });
 
     expect(result.success).toBe(false);
     expect(result.marketplace).toBe('ebay');
     expect(result.listings).toEqual([]);
-    expect(result.error).toBe('eBay API returned 429: rate limit exceeded');
+    expect(result.error).toBe('eBay API returned 400: no such filter');
   });
 
   it('returns the listings already collected when a later page fails', async () => {
@@ -777,7 +777,7 @@ describe('EbayMarketplace.getListingDetails', () => {
   });
 
   it('rejects on a non-JSON body', async () => {
-    install({ item: () => new Response('<html>oops</html>', { status: 200 }) });
+    install({ item: () => new Response('oops', { status: 200 }) });
 
     await expect(market().getListingDetails('123456')).rejects.toThrow('eBay API returned a body that is not JSON');
   });

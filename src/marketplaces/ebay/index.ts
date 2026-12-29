@@ -7,6 +7,8 @@
  */
 
 import { BaseMarketplace } from '../base.js';
+import { OutboundRefusedError } from '../../net/errors.js';
+import { outboundFetch } from '../../net/outbound.js';
 import { SearchParams, SearchResult, Listing, ListingDetails, OptionFilter } from '../../types.js';
 import { EbayToken } from './auth.js';
 import { marketplaceCurrency } from './currency.js';
@@ -25,6 +27,7 @@ const BROWSE_API_URL = 'https://api.ebay.com/buy/browse/v1';
 // offset + limit may not exceed 10,000.
 const EBAY_PAGE_SIZE = 200;
 const EBAY_MAX_OFFSET = 10_000;
+const MAX_ERROR_CHARS = 500;
 
 export interface EbayCredentials {
   clientId: string;
@@ -68,13 +71,19 @@ export class EbayMarketplace extends BaseMarketplace {
       const target = Math.max(0, limit);
       const listings: Listing[] = [];
       let total = 0;
+      let stoppedBy: string | undefined;
       let currentOffset = Math.max(0, offset);
 
       while (listings.length < target && currentOffset < EBAY_MAX_OFFSET) {
         const pageLimit = Math.min(target - listings.length, EBAY_PAGE_SIZE, EBAY_MAX_OFFSET - currentOffset);
         if (pageLimit <= 0) break;
 
-        const response = await this.browse(`/item_summary/search?${pageQuery(query, pageLimit, currentOffset, filter)}`, token);
+        const path = `/item_summary/search?${pageQuery(query, pageLimit, currentOffset, filter)}`;
+        const response = await this.browse(path, token).catch((error: unknown) => {
+          if (!(error instanceof OutboundRefusedError) || listings.length === 0) throw error;
+          stoppedBy = error.message;
+        });
+        if (!response) break;
 
         if (!response.ok) {
           // If earlier pages succeeded, return what we have rather than failing.
@@ -98,6 +107,7 @@ export class EbayMarketplace extends BaseMarketplace {
         success: true,
         listings,
         totalFound: total || listings.length,
+        ...(stoppedBy && { note: `Later pages were not read. ${stoppedBy}` }),
         ...(listings.length === 0 && {
           note: 'No eBay listings found for this query. eBay searches nationally (not location-based). Try broadening your search terms.',
         }),
@@ -122,8 +132,11 @@ export class EbayMarketplace extends BaseMarketplace {
       if (listsAllOptions(ref, item)) {
         // The option already answered, so a listing that cannot be read only loses the other options.
         const groupId = item.primaryItemGroup?.itemGroupId ?? ref.legacyId;
-        const withOptions = await this.group(groupId, token, optionFilter, item).catch(() => undefined);
-        return withOptions ?? { ...itemDetails(item), unavailable: ['options'] };
+        return await this.group(groupId, token, optionFilter, item).catch((error: unknown) => ({
+          ...itemDetails(item),
+          unavailable: ['options' as const],
+          ...(error instanceof OutboundRefusedError && { note: error.message }),
+        }));
       }
       return { ...itemDetails(item), ...(optionFilter && { optionFilter }) };
     }
@@ -160,7 +173,8 @@ export class EbayMarketplace extends BaseMarketplace {
   }
 
   private browse(path: string, token: string): Promise<Response> {
-    return fetch(`${BROWSE_API_URL}${path}`, {
+    return outboundFetch('ebay', `${BROWSE_API_URL}${path}`, {
+      expect: 'json',
       headers: {
         Authorization: `Bearer ${token}`,
         'X-EBAY-C-MARKETPLACE-ID': this.marketplaceId,
@@ -202,9 +216,9 @@ function pageQuery(query: string, limit: number, offset: number, filter: string 
 }
 
 async function searchFailure(response: Response): Promise<string> {
-  const body = await response.text();
+  const body = (await response.text()).slice(0, MAX_ERROR_CHARS);
   const hint =
-    response.status === 401 || response.status === 403 ? '. Check EBAY_CLIENT_ID and EBAY_CLIENT_SECRET.' : '';
+    response.status === 401 ? '. Check EBAY_CLIENT_ID and EBAY_CLIENT_SECRET.' : '';
   return `eBay API returned ${response.status}: ${body}${hint}`;
 }
 

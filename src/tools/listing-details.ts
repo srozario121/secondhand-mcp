@@ -3,7 +3,8 @@ import { ListingDetails, OptionFilter } from '../types.js';
 import { booleanArg, choiceArg, countArg, listingIdArg, optionFilterArg, stringArg } from './arguments.js';
 import { formatListingDetails } from './format.js';
 import { resolveListingRef } from './listing-ref.js';
-import { FetchedImage, IMAGE_SIZE_PX, ImageSize, fetchImages } from './images.js';
+import { FetchedImages, IMAGE_SIZE_PX, ImageSize, MAX_INLINE_PHOTOS, fetchImages } from './images.js';
+import { MarketplaceName } from '../net/limits.js';
 import { ToolContent, ToolResult, errorResult, textResult } from './results.js';
 
 const IMAGE_MODES = ['urls', 'inline'] as const;
@@ -57,7 +58,7 @@ export async function listingDetails(args: unknown): Promise<ToolResult> {
     const size = imageSize ?? (mode === 'urls' ? 'full' : 'standard');
     const photos = photoSelection(details, size, maxImages);
 
-    return mode === 'urls' ? urlsReply(details, photos) : await inlineReply(details, photos);
+    return mode === 'urls' ? urlsReply(details, photos) : await inlineReply(ref.marketplace as MarketplaceName, details, photos);
   } catch (error) {
     return errorResult(`Error fetching listing details: ${error}`);
   }
@@ -108,9 +109,9 @@ function urlsReply(details: ListingDetails, photos: PhotoSelection): ToolResult 
   return textResult(withoutPhotos(details) + photoUrlsText(photos));
 }
 
-async function inlineReply(details: ListingDetails, photos: PhotoSelection): Promise<ToolResult> {
-  const fetched = await fetchImages(photos.urls);
-  const okImages = fetched.filter((r) => r.ok);
+async function inlineReply(marketplace: MarketplaceName, details: ListingDetails, photos: PhotoSelection): Promise<ToolResult> {
+  const fetched = await fetchImages(marketplace, photos.urls);
+  const okImages = fetched.images.filter((r) => r.ok);
 
   // Every server-side fetch failed (e.g. CDN blocking) — degrade to URL mode
   // so the caller still gets usable links instead of blank blocks.
@@ -118,6 +119,7 @@ async function inlineReply(details: ListingDetails, photos: PhotoSelection): Pro
     return textResult(
       withoutPhotos(details) +
         "\n\n⚠️ Server-side image fetch failed for all photos, so they're listed as links to open directly." +
+        stoppedNote(fetched) +
         photoUrlsText(photos)
     );
   }
@@ -130,11 +132,16 @@ async function inlineReply(details: ListingDetails, photos: PhotoSelection): Pro
   return { content };
 }
 
-function failedPhotosNote(fetched: FetchedImage[]): string {
-  const failed = fetched.filter((r) => !r.ok);
+function stoppedNote({ stoppedBy }: FetchedImages): string {
+  return stoppedBy ? `\n⏳ ${stoppedBy}` : '';
+}
+
+function failedPhotosNote(fetched: FetchedImages): string {
+  const failed = fetched.images.filter((r) => !r.ok);
   if (failed.length === 0) return '';
   return (
-    `\n\n⚠️ ${failed.length} photo(s) could not be fetched server-side — fetch these directly:\n` +
-    failed.map((r, i) => `${i + 1}. ${r.url}`).join('\n')
+    `\n\n⚠️ ${failed.length} photo(s) could not be fetched server-side (at most ${MAX_INLINE_PHOTOS} are) — fetch these directly:\n` +
+    failed.map((r, i) => `${i + 1}. ${r.url}`).join('\n') +
+    stoppedNote(fetched)
   );
 }

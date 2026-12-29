@@ -20,32 +20,32 @@ It only searches. It can't message sellers, make offers or buy anything.
 
 ## Install
 
+> [!IMPORTANT]
+> This fork adds [rate limits](#rate-limits) and other safeguards. The `secondhand-mcp` package on npm is the original project and doesn't have them, so run this from a clone, not with `npx`.
+
 You need [Node.js](https://nodejs.org) 22 or later.
 
-### Claude Desktop
+```bash
+git clone https://github.com/srozario121/secondhand-mcp.git
+cd secondhand-mcp
+npm ci --ignore-scripts
+npm run build
+```
 
-Open **Settings > Developer > Edit Config** and add:
+Then add it to your app's MCP config. In Claude Desktop that's **Settings > Developer > Edit Config**:
 
 ```json
 {
   "mcpServers": {
     "secondhand": {
-      "command": "npx",
-      "args": ["-y", "secondhand-mcp"]
+      "command": "node",
+      "args": ["/path/to/secondhand-mcp/dist/index.js"]
     }
   }
 }
 ```
 
-Restart Claude Desktop, then ask it to find something. Cursor and most other apps take the same config.
-
-### Claude Code
-
-```bash
-claude mcp add --scope user secondhand -- npx -y secondhand-mcp
-```
-
-Facebook Marketplace and Poshmark work right away. Depop works if you have Chrome, and eBay needs [free API keys](#add-ebay).
+Facebook Marketplace works right away. eBay needs [free API keys](#add-ebay). The rest are off until you [turn them on](#choose-marketplaces).
 
 ## Marketplaces
 
@@ -53,12 +53,12 @@ Facebook Marketplace and Poshmark work right away. Depop works if you have Chrom
 |---|---|---|---|
 | Facebook Marketplace | `facebook` | A location | Searches around one city, 25 miles out unless you say otherwise |
 | eBay | `ebay` | [Free API keys](#add-ebay) | Searches one country's site at a time, the US by default |
-| Depop | `depop` | Chrome or Chromium | Opens Chrome in the background, so a search takes about 5 seconds |
-| Poshmark | `poshmark` | Nothing | Filters by brand, size and color |
+| Depop | `depop` | Off until you [turn it on](#choose-marketplaces); Chrome or Chromium | Opens Chrome in the background, so a search takes about 5 seconds |
+| Poshmark | `poshmark` | Off until you [turn it on](#choose-marketplaces) | Filters by brand, size and color |
 | SidelineSwap | `sidelineswap` | Off until you [turn it on](#choose-marketplaces) | Used sports gear, priced in USD. Reads up to 500 results at a time, plus up to 500 sold ones if you ask for them |
 | Geartrade | `geartrade` | Off until you [turn it on](#choose-marketplaces) | Used outdoor and ski gear, priced in USD. Reads the first 3 pages of results |
 
-Apart from eBay's, these searches rely on each site's own pages, so one can stop working when a site changes. If that happens, please [open an issue](https://github.com/jlsookiki/secondhand-mcp/issues). Searching too often in a short time can also get you rate limited.
+Apart from eBay's, these searches rely on each site's own pages, so one can stop working when a site changes. If that happens, please [open an issue](https://github.com/jlsookiki/secondhand-mcp/issues). Automated access may also be against a site's terms, Facebook's in particular, so check them before you use this.
 
 ## Settings
 
@@ -106,8 +106,8 @@ Put this in [`.mcp.json` in your project root](https://code.claude.com/docs/en/m
 {
   "mcpServers": {
     "secondhand": {
-      "command": "npx",
-      "args": ["-y", "secondhand-mcp"],
+      "command": "node",
+      "args": ["/path/to/secondhand-mcp/dist/index.js"],
       "env": {
         "EBAY_CLIENT_ID": "${EBAY_CLIENT_ID:-}",
         "EBAY_CLIENT_SECRET": "${EBAY_CLIENT_SECRET:-}",
@@ -122,7 +122,7 @@ Put this in [`.mcp.json` in your project root](https://code.claude.com/docs/en/m
 
 ### Choose marketplaces
 
-Facebook, eBay, Depop and Poshmark are on by default. To pick your own, list the names from the table above:
+Only Facebook and eBay are on by default. To pick your own, list the names from the table above:
 
 ```json
 "env": {
@@ -135,6 +135,40 @@ Only the ones you list will run.
 ### Depop on a Mac
 
 The first Depop search may ask whether Node.js can control Chrome. Allow it once and it won't ask again.
+
+### Rate limits
+
+Every request to a marketplace waits its turn, including retries, extra pages, redirects, listing details and photos the server fetches. Each marketplace gets one request at a time, with up to 50% random extra time added to the spacing.
+
+| | Facebook | eBay | Each of the others |
+|---|---|---|---|
+| Seconds between requests | 10 (5 to 600) | 1 (0.5 to 600) | 3 (2 to 600) |
+| Requests in any hour | 20 (1 to 40) | 100 (1 to 500) | 40 (1 to 80) |
+| Requests in any 24 hours | 100 (1 to 200) | 500 (1 to 4000) | 200 (1 to 400) |
+| Pause after a block, in minutes | 60 (30 to 10080) | 15 (5 to 10080) | 30 (15 to 10080) |
+
+The brackets show the values you can set. To change one, put it in `env` as `SECONDHAND_<MARKETPLACE>_` followed by `MIN_SPACING_SECONDS`, `HOURLY_LIMIT`, `DAILY_LIMIT` or `COOLDOWN_MINUTES`, for example `"SECONDHAND_FACEBOOK_HOURLY_LIMIT": "10"`. The server won't start if a value is out of range or a name is misspelt.
+
+**One search is several requests:**
+
+| What you ask for | Requests |
+|---|---|
+| Facebook search, US city | 1 to 4 |
+| Facebook search, elsewhere, country spelled out | 3 (measured, about 30 seconds) |
+| The same with an abbreviation, like `London, UK` | 4 |
+| Another search of the same place before the server restarts | 1 or 2 |
+| Facebook listing details | 2 |
+| eBay search of up to 200 results | 1, plus 1 to sign in every 2 hours or after a restart |
+| eBay listing details | 1 to 3, plus the same sign-in |
+| Photos with `imageMode: "inline"` | 1 each, 3 at most |
+
+A failed request can be retried once, which counts too. At the defaults, that's about 6 Facebook searches an hour outside the US.
+
+**If a site blocks a request** (status 403 or 429, a sign-in page or a challenge page), nothing is retried. All requests to that marketplace pause for the time in the table, or for as long as the site's `Retry-After` asks, up to 7 days.
+
+**When a limit is reached**, the tool returns an error with the time to try again.
+
+Counts are kept in `~/.local/state/secondhand-mcp`, or in `SECONDHAND_STATE_DIR` if you set it to an absolute path. They survive restarts and are shared by every copy of the server that uses the same folder. Only request times are saved, never what you searched for. If the folder can't be read or written, no requests are sent.
 
 ## Tools
 

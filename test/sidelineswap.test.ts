@@ -317,9 +317,9 @@ describe('SidelineSwap search', () => {
   });
 
   it('keeps earlier pages when a later page fails', async () => {
-    fetchMock.mockResolvedValueOnce(json(page(fullRows(), 1, true))).mockResolvedValueOnce(json({}, 429));
+    fetchMock.mockResolvedValueOnce(json(page(fullRows(), 1, true))).mockResolvedValueOnce(json({}, 500));
     const result = await sidelineswap.search({ query: 'mask', limit: 60 });
-    expect(result).toMatchObject({ success: true, note: 'Later pages failed: Error: SidelineSwap returned 429' });
+    expect(result).toMatchObject({ success: true, note: 'Later pages failed: Error: SidelineSwap returned 500' });
     expect(result.listings).toHaveLength(50);
   });
 
@@ -353,7 +353,7 @@ describe('SidelineSwap search', () => {
   });
 
   it.each([
-    ['an HTTP error', () => json({}, 403), 'SidelineSwap returned 403'],
+    ['an HTTP error', () => json({}, 404), 'SidelineSwap returned 404'],
     ['a changed response', () => json({ data: 'changed' }), 'unexpected search response'],
     ['an empty body', () => json(null), 'unexpected search response'],
     ['an HTML block page', () => new Response('<html>blocked</html>'), 'SidelineSwap search failed'],

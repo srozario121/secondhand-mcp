@@ -1,3 +1,4 @@
+import { outboundFetch } from '../../net/outbound.js';
 import { TokenResponse } from './wire.js';
 
 const TOKEN_URL = 'https://api.ebay.com/identity/v1/oauth2/token';
@@ -20,8 +21,9 @@ export class EbayToken {
     }
 
     const credentials = Buffer.from(`${this.clientId}:${this.clientSecret}`).toString('base64');
-    const response = await fetch(TOKEN_URL, {
+    const response = await outboundFetch('ebay', TOKEN_URL, {
       method: 'POST',
+      expect: 'json',
       headers: {
         Authorization: `Basic ${credentials}`,
         'Content-Type': 'application/x-www-form-urlencoded',

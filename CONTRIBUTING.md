@@ -39,7 +39,7 @@ Some things won't be merged, however well they're built:
 - **Telemetry**, or sending searches anywhere except the marketplace being searched.
 - **Transports other than stdio.**
 
-Please ask in an issue before adding a dependency. Most marketplaces only need `fetch`.
+Please ask in an issue before adding a dependency. Most marketplaces only need `outboundFetch`, which applies the rate limits.
 
 ## Adding a marketplace
 

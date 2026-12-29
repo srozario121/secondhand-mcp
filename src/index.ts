@@ -15,8 +15,15 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 
 import { initializeMarketplaces } from './marketplaces/index.js';
+import { checkLimitSettings } from './net/limits.js';
 import { INSTRUCTIONS, callTool, toolDefinitions } from './tools/index.js';
 
+try {
+  checkLimitSettings();
+} catch (error) {
+  console.error(`Secondhand MCP server not started: ${(error as Error).message}`);
+  process.exit(1);
+}
 initializeMarketplaces();
 
 const { version: VERSION } = JSON.parse(

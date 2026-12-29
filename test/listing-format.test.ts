@@ -1,3 +1,4 @@
+import { SELLER_TEXT_NOTICE } from '../src/tools/seller-text.js';
 import { describe, expect, it } from 'vitest';
 import { detailShippingLines, factLines, formatListingDetails, listingAge, formatMultipleResults, formatSingleResult, shippingLine } from '../src/tools/format.js';
 import { registerMarketplace } from '../src/marketplaces/index.js';
@@ -80,6 +81,7 @@ describe('formatListingDetails facts', () => {
       '📋 Listing Details',
       '**Trek road bike**',
       '🔗 https://www.facebook.com/marketplace/item/9182736',
+      SELLER_TEXT_NOTICE,
       '',
       '💰 $400',
       '🚫 Marked sold',
@@ -101,6 +103,7 @@ describe('formatListingDetails facts', () => {
     expect(formatListingDetails(details()).split('\n')).toEqual([
       '📋 Listing Details',
       '🔗 https://www.facebook.com/marketplace/item/9182736',
+      SELLER_TEXT_NOTICE,
       '',
     ]);
   });

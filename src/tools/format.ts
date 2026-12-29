@@ -1,4 +1,5 @@
 import { inOrder } from '../marketplaces/listing-order.js';
+import { SELLER_TEXT_NOTICE, oneLine, quotedLines } from './seller-text.js';
 import { Listing, ListingAvailability, ListingDetails, ListingOption, ListingPart, SearchParams, SearchResult } from '../types.js';
 
 const ALL_MARKETPLACES_PER_SOURCE = 10;
@@ -16,11 +17,12 @@ export function formatSingleResult(result: SearchResult, params: SearchParams, i
     `🔍 Found ${result.listings.length} listings for "${params.query}" on ${result.marketplace}`,
     ...locationLine(params),
     ...(result.note ? [result.note] : []),
+    SELLER_TEXT_NOTICE,
     '',
   ];
 
   for (const listing of inOrder(result.listings, params.sort)) {
-    lines.push(`**${listing.price}** - ${listing.title}`);
+    lines.push(`**${listing.price}** - ${oneLine(listing.title)}`);
     lines.push(...listingFooter(listing, includeImages, '   '));
     lines.push('');
   }
@@ -32,6 +34,7 @@ export function formatMultipleResults(results: SearchResult[], params: SearchPar
   const lines = [
     `🔍 Search results for "${params.query}" across all marketplaces`,
     ...locationLine(params),
+    SELLER_TEXT_NOTICE,
     '',
   ];
 
@@ -45,7 +48,7 @@ export function formatMultipleResults(results: SearchResult[], params: SearchPar
     } else {
       lines.push(`Found ${result.listings.length} listings:`);
       for (const listing of inOrder(result.listings, params.sort).slice(0, ALL_MARKETPLACES_PER_SOURCE)) {
-        lines.push(`  • **${listing.price}** - ${listing.title}`);
+        lines.push(`  • **${listing.price}** - ${oneLine(listing.title)}`);
         lines.push(...listingFooter(listing, includeImages, '    '));
       }
     }
@@ -67,10 +70,10 @@ function nearLocation({ location }: SearchParams): string {
 
 function listingFooter(listing: Listing, includeImages: boolean, indent: string): string[] {
   const lines: string[] = [];
-  if (listing.location) lines.push(`${indent}📍 ${listing.location}`);
+  if (listing.location) lines.push(`${indent}📍 ${oneLine(listing.location)}`);
   if (listing.hasOptions) lines.push(`${indent}🎛️ ${PRICE_IS_FOR_ONE_OPTION}`);
-  if (listing.condition) lines.push(`${indent}✨ Condition: ${listing.condition}`);
-  if (listing.seller) lines.push(`${indent}👤 Seller: ${listing.seller}`);
+  if (listing.condition) lines.push(`${indent}✨ Condition: ${oneLine(listing.condition)}`);
+  if (listing.seller) lines.push(`${indent}👤 Seller: ${oneLine(listing.seller)}`);
   const shipping = shippingLine(listing);
   if (shipping) lines.push(indent + shipping);
   const photos = photoLine(listing.images, includeImages);
@@ -136,7 +139,7 @@ function unitsAgo(count: number, unit: string): string {
 export function factLines(details: ListingDetails, now: Date): string[] {
   const lines: string[] = [];
   if (details.price) lines.push(`💰 ${priceText(details.price, details.originalPrice)}`);
-  if (details.condition) lines.push(`✨ Condition: ${details.condition}`);
+  if (details.condition) lines.push(`✨ Condition: ${oneLine(details.condition)}`);
   if (details.listedAt) lines.push(`📅 Listed ${listingAge(details.listedAt, now)}`);
   if (details.availability) lines.push(AVAILABILITY_TEXT[details.availability]);
   return lines;
@@ -158,8 +161,9 @@ export function detailShippingLines(details: ListingDetails): string[] {
 export function formatListingDetails(details: ListingDetails, now = new Date()): string {
   const lines = [
     `📋 Listing Details`,
-    ...(details.title ? [`**${details.title}**`] : []),
+    ...(details.title ? [`**${oneLine(details.title)}**`] : []),
     `🔗 ${details.url}`,
+    SELLER_TEXT_NOTICE,
     '',
   ];
 
@@ -170,20 +174,20 @@ export function formatListingDetails(details: ListingDetails, now = new Date()):
   }
 
   if (details.description) {
-    lines.push(`**Description:** ${details.description}`);
+    lines.push(`**Description:** ${quotedLines(details.description)}`);
     lines.push('');
   }
 
   if (details.location) {
-    lines.push(`📍 ${details.location}`);
+    lines.push(`📍 ${oneLine(details.location)}`);
   }
 
   if (details.seller) {
-    lines.push(`👤 Seller: ${details.seller}`);
+    lines.push(`👤 Seller: ${oneLine(details.seller)}`);
   }
 
   if (details.brand) {
-    lines.push(`🏷️ Brand: ${details.brand}`);
+    lines.push(`🏷️ Brand: ${oneLine(details.brand)}`);
   }
 
   if (details.deliveryTypes && details.deliveryTypes.length > 0) {
@@ -195,6 +199,7 @@ export function formatListingDetails(details: ListingDetails, now = new Date()):
   for (const part of details.unavailable ?? []) {
     lines.push(`⚠️ ${UNAVAILABLE_NOTES[part]}`);
   }
+  if (details.note) lines.push(`⏳ ${details.note}`);
 
   if (details.optionCount !== undefined) {
     lines.push('');
@@ -216,10 +221,10 @@ export function formatListingDetails(details: ListingDetails, now = new Date()):
 }
 
 function optionLines(details: ListingDetails): string[] {
-  const axes = details.optionAxes?.length ? `, differing by ${details.optionAxes.join(', ')}` : '';
+  const axes = details.optionAxes?.length ? `, differing by ${oneLine(details.optionAxes.join(', '))}` : '';
   const lines = [`🎛️ Options (${details.optionCount} in all${axes}):`];
   for (const [axis, values] of Object.entries(details.optionValues ?? {})) {
-    lines.push(`   ${axis}: ${values.join(', ')}`);
+    lines.push(`   ${oneLine(`${axis}: ${values.join(', ')}`)}`);
   }
   if (details.priceRange) {
     lines.push(`   Prices from ${details.priceRange.low} to ${details.priceRange.high}`);
@@ -233,7 +238,7 @@ function optionLines(details: ListingDetails): string[] {
 }
 
 function optionLine(option: ListingOption): string {
-  const aspects = Object.entries(option.aspects).map(([axis, value]) => `${axis} ${value}`);
+  const aspects = Object.entries(option.aspects).map(([axis, value]) => oneLine(`${axis} ${value}`));
   const parts = [aspects.join(', ') || 'Option', option.price ?? 'Price not listed'];
   if (!option.available) parts.push('sold out');
   parts.push(`🆔 ${option.id}`, `🔗 ${option.url}`);
@@ -260,5 +265,5 @@ export function optionsNote(details: ListingDetails): string | undefined {
   if (details.optionCount <= shown) return undefined;
   const axis = details.optionAxes?.[0];
   if (!axis) return `This listing has ${details.optionCount} options and ${shown} are shown.`;
-  return `This listing has ${details.optionCount} options and ${shown} are shown; the values above are every value they come in. To show the ones the shopper wants, look the listing up again with options set to their choice, for example {"${axis}": ["<value>"]}.`;
+  return `This listing has ${details.optionCount} options and ${shown} are shown; the values above are every value they come in. To show the ones the shopper wants, look the listing up again with options set to their choice, for example {"${oneLine(axis)}": ["<value>"]}.`;
 }

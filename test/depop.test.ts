@@ -8,11 +8,10 @@ vi.mock('../src/browser.js', () => ({
   getBrowser: vi.fn(),
   newPage: vi.fn(),
   closeBrowser: vi.fn(),
-  rotateBrowser: vi.fn(),
   withBrowserLock: vi.fn(),
 }));
 
-import { newPage, rotateBrowser, withBrowserLock } from '../src/browser.js';
+import { newPage, closeBrowser, withBrowserLock } from '../src/browser.js';
 import { DepopMarketplace, cardPrice, depopSeller } from '../src/marketplaces/depop.js';
 
 /** A node answers querySelector only for the selector strings it was built with. */
@@ -80,7 +79,7 @@ function fakePage(opts: PageOpts = {}) {
     goto: vi.fn(async (url: string) => {
       page.gotos.push(url);
       if (opts.gotoError) throw new Error(opts.gotoError);
-      return { status: () => opts.status ?? 200 };
+      return { status: () => opts.status ?? 200, headers: () => ({}) };
     }),
     title: vi.fn(async () => opts.title ?? 'Search results'),
     waitForSelector: vi.fn(async () => null),
@@ -137,7 +136,7 @@ beforeEach(() => {
   // restoreMocks only touches vi.spyOn spies, so the factory mocks need a manual reset.
   vi.resetAllMocks();
   (withBrowserLock as unknown as Mock).mockImplementation((fn: () => Promise<unknown>) => fn());
-  vi.mocked(rotateBrowser).mockResolvedValue(undefined);
+  vi.mocked(closeBrowser).mockResolvedValue(undefined);
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
@@ -413,29 +412,43 @@ describe('Depop result filtering and sorting', () => {
 });
 
 describe('Depop navigation failures', () => {
-  it('retries eight times then reports the last error', async () => {
+  it('retries a page that failed to load once, then reports the last error', async () => {
     vi.mocked(newPage).mockRejectedValue(new Error('Navigation timeout'));
     const result = await new DepopMarketplace().search({ query: 'x' });
     expect(result).toEqual({
       marketplace: 'depop',
       success: false,
       listings: [],
-      error: 'Depop search failed: Error: All 8 proxy attempts failed. Last: Navigation timeout',
+      error: 'Depop search failed: Error: All 2 attempts failed. Last: Navigation timeout',
     });
-    expect(newPage).toHaveBeenCalledTimes(8);
-    expect(rotateBrowser).toHaveBeenCalledTimes(7);
-    expect(console.error).toHaveBeenCalledTimes(8);
+    expect(newPage).toHaveBeenCalledTimes(2);
+    expect(closeBrowser).toHaveBeenCalledTimes(1);
+    expect(console.error).toHaveBeenCalledTimes(2);
     expect(console.log).not.toHaveBeenCalled();
   });
 
-  it('recovers on the attempt after a block', async () => {
-    const blocked = fakePage({ title: 'Just a moment...' });
+  it('recovers when the second attempt loads', async () => {
+    const failed = fakePage({ gotoError: 'net::ERR_CONNECTION_RESET' });
     const ok = fakePage({ roots: [depopTile('/products/u-blue-coat/', { text: '£12' })] });
-    use(blocked, ok);
+    use(failed, ok);
     const result = await new DepopMarketplace().search({ query: 'x' });
-    expect(result.success).toBe(true);
     expect(result.listings).toHaveLength(1);
-    expect(rotateBrowser).toHaveBeenCalledTimes(1);
+    expect(closeBrowser).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['a challenge page', { title: 'Just a moment...' }],
+    ['a 403', { status: 403 }],
+    ['a 429', { status: 429 }],
+  ])('stops at %s, without a second try or a fresh browser', async (_label, opts) => {
+    const page = fakePage(opts);
+    use(page);
+    const result = await new DepopMarketplace().search({ query: 'x' });
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('Do not retry before then.');
+    expect(page.gotos).toHaveLength(1);
+    expect(page.closes).toBe(1);
+    expect(closeBrowser).not.toHaveBeenCalled();
   });
 });
 
@@ -523,21 +536,21 @@ describe('Depop listing details', () => {
 });
 
 describe('Depop navigation edge cases', () => {
-  it('counts a navigation with no response object as a blocked attempt', async () => {
+  it('counts a navigation with no response object as a failed attempt', async () => {
     const page = fakePage();
     vi.mocked(page.goto).mockResolvedValue(null as never);
     use(page);
     const result = await new DepopMarketplace().search({ query: 'x' });
     expect(result.success).toBe(false);
     expect(result.error).toContain('status=0');
-    expect(newPage).toHaveBeenCalledTimes(8);
+    expect(newPage).toHaveBeenCalledTimes(2);
   });
 
   it('stringifies a rejection that carries no message', async () => {
     vi.mocked(newPage).mockRejectedValue('proxy exploded');
     const result = await new DepopMarketplace().search({ query: 'x' });
     expect(result.error).toBe(
-      'Depop search failed: Error: All 8 proxy attempts failed. Last: proxy exploded',
+      'Depop search failed: Error: All 2 attempts failed. Last: proxy exploded',
     );
   });
 });
@@ -681,7 +694,7 @@ describe('Depop listing details fallbacks', () => {
   it('propagates a navigation failure instead of returning details', async () => {
     vi.mocked(newPage).mockRejectedValue(new Error('Navigation timeout'));
     await expect(new DepopMarketplace().getListingDetails(slug)).rejects.toThrow(
-      'All 8 proxy attempts failed. Last: Navigation timeout',
+      'All 2 attempts failed. Last: Navigation timeout',
     );
   });
 });

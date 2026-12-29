@@ -84,14 +84,17 @@ describe('getBrowser', () => {
     expect(launch.mock.calls[0][0].executablePath).toBe('/opt/chrome');
   });
 
-  it('launches headless with a sandbox-free arg set', async () => {
+  it('launches headless with the Chrome sandbox on and downloads refused', async () => {
     process.env.PUPPETEER_EXECUTABLE_PATH = '/opt/chrome';
     launch.mockResolvedValue(fakeBrowser());
     const { getBrowser } = await load();
     await getBrowser();
     const opts = launch.mock.calls[0][0];
     expect(opts.headless).toBe(true);
-    expect(opts.args).toContain('--no-sandbox');
+    expect(opts.downloadBehavior).toEqual({ policy: 'deny' });
+    for (const flag of ['--no-sandbox', '--disable-setuid-sandbox', '--single-process', '--no-zygote']) {
+      expect(opts.args).not.toContain(flag);
+    }
   });
 
   it('names the paths it checked when Chrome is missing', async () => {
@@ -157,18 +160,6 @@ describe('closeBrowser', () => {
   it('is a no-op when no browser was ever launched', async () => {
     const { closeBrowser } = await load();
     await expect(closeBrowser()).resolves.toBeUndefined();
-  });
-});
-
-describe('rotateBrowser', () => {
-  it('closes the current browser so the next scrape starts clean', async () => {
-    process.env.PUPPETEER_EXECUTABLE_PATH = '/opt/chrome';
-    const b = fakeBrowser();
-    launch.mockResolvedValue(b);
-    const { getBrowser, rotateBrowser } = await load();
-    await getBrowser();
-    await rotateBrowser();
-    expect(b.close).toHaveBeenCalled();
   });
 });
 

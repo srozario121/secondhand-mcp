@@ -7,6 +7,8 @@
 
 import { BaseMarketplace } from './base.js';
 import { inOrder } from './listing-order.js';
+import { OutboundRefusedError } from '../net/errors.js';
+import { outboundFetch } from '../net/outbound.js';
 import { SearchParams, SearchResult, Listing, ListingDetails } from '../types.js';
 
 const MAX_ATTEMPTS = 2;
@@ -230,12 +232,12 @@ export function detailsFromReply(postId: string, reply: PostReply): ListingDetai
   return toListingDetails(reply.post);
 }
 
-/** A second attempt covers a dropped connection or a one-off challenge page; `read` returning null marks a reply unusable. */
+/** A second attempt covers a dropped connection or a server error, never a refusal; `read` returning null marks a reply unusable. */
 async function getJson<T>(url: string, read: (body: unknown) => T | null): Promise<T> {
   let lastError = 'no attempt made';
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
-      const res = await fetch(url, { headers: REQUEST_HEADERS, signal: AbortSignal.timeout(ATTEMPT_TIMEOUT_MS) });
+      const res = await outboundFetch('poshmark', url, { headers: REQUEST_HEADERS, timeoutMs: ATTEMPT_TIMEOUT_MS, expect: 'json' });
       const text = await res.text();
       if (res.status === 200) {
         const value = read(JSON.parse(text));
@@ -245,6 +247,7 @@ async function getJson<T>(url: string, read: (body: unknown) => T | null): Promi
         lastError = `status=${res.status}`;
       }
     } catch (err: unknown) {
+      if (err instanceof OutboundRefusedError) throw err;
       lastError = err instanceof Error ? err.message : String(err);
     }
     console.error(`[poshmark] Attempt ${attempt}/${MAX_ATTEMPTS} failed (${lastError})`);

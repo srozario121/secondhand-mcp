@@ -1,4 +1,5 @@
 import { isStateName, lookupUsCity, stateNameForCode } from '../us-cities.js';
+import { OutboundRefusedError } from '../../net/errors.js';
 import { LocationCoordinates } from '../../types.js';
 import { countryForCode, countryNamed } from './countries.js';
 import { LOCATION_DOC_ID, locationVariables } from './queries.js';
@@ -6,6 +7,8 @@ import { fetchGraphQL } from './transport.js';
 import { Coordinates, LocationSearchData, PlaceNode } from './wire.js';
 
 const CITY_PAGE_CACHE_MAX = 200;
+// Long enough that one search asks about a place once, short enough that a wrong answer doesn't stick.
+const PLACES_CACHE_MS = 10 * 60_000;
 const CITY_PAGE_MAX_MILES = 50;
 const EARTH_RADIUS_MILES = 3958.8;
 const UNITED_STATES = 'united states';
@@ -16,6 +19,7 @@ export class LocationLookupError extends Error {}
 export class LocationResolver {
   private coordsCache: Map<string, LocationCoordinates> = new Map();
   private cityPageIdCache: Map<string, string> = new Map();
+  private placesCache: Map<string, { at: number; places: PlaceNode[] }> = new Map();
 
   async coordinates(query: string): Promise<LocationCoordinates | null> {
     const local = lookupUsCity(query);
@@ -35,7 +39,7 @@ export class LocationResolver {
     if (cached) return cached;
 
     for (const candidate of lookupCandidates(location)) {
-      const pageId = await nearbyCityPageId(candidate, near);
+      const pageId = await this.nearbyCityPageId(candidate, near);
       if (pageId) {
         this.rememberCityPage(key, pageId);
         return pageId;
@@ -70,9 +74,43 @@ export class LocationResolver {
     const cached = this.coordsCache.get(candidate);
     if (cached) return cached;
 
-    const coords = placeCoordinates(await placesMatching(candidate));
+    const coords = placeCoordinates(await this.placesMatching(candidate));
     if (coords) this.coordsCache.set(candidate, coords);
     return coords;
+  }
+
+  // Place names repeat across states, so "montclair" alone ranks Montclair,
+  // California above Montclair, New Jersey. A page far from the coordinates we
+  // already resolved is a different town, and searching it serves its listings.
+  private async nearbyCityPageId(query: string, near: LocationCoordinates): Promise<string | null> {
+    try {
+      const nearby = (await this.placesMatching(query))
+        .flatMap((node) => {
+          const pageId = node.page?.id;
+          return pageId && node.location
+            ? [{ node, pageId, miles: milesBetween(near, node.location) }]
+            : [];
+        })
+        .filter(({ miles }) => miles <= CITY_PAGE_MAX_MILES)
+        .sort((a, b) => a.miles - b.miles);
+      const city = nearby.find(({ node }) => isCity(node)) ?? nearby[0];
+      return city?.pageId ?? null;
+    } catch (error) {
+      if (error instanceof OutboundRefusedError) throw error;
+      return null;
+    }
+  }
+
+  private async placesMatching(query: string): Promise<PlaceNode[]> {
+    const cached = this.placesCache.get(query);
+    if (cached && Date.now() - cached.at < PLACES_CACHE_MS) return cached.places;
+
+    const response = await fetchGraphQL<LocationSearchData>(LOCATION_DOC_ID, locationVariables(query));
+    const edges = response.data?.city_street_search?.street_results?.edges ?? [];
+    const places = edges.flatMap((edge) => (edge?.node ? [edge.node] : []));
+    if (this.placesCache.size >= CITY_PAGE_CACHE_MAX) this.placesCache.clear();
+    this.placesCache.set(query, { at: Date.now(), places });
+    return places;
   }
 }
 
@@ -93,33 +131,6 @@ function placeCoordinates(places: PlaceNode[]): LocationCoordinates | null {
 function placeName(node: PlaceNode): string {
   const name = isCity(node) ? node.single_line_address : subtitleKind(node) || node.single_line_address;
   return name ?? '';
-}
-
-// Place names repeat across states, so "montclair" alone ranks Montclair,
-// California above Montclair, New Jersey. A page far from the coordinates we
-// already resolved is a different town, and searching it serves its listings.
-async function nearbyCityPageId(query: string, near: LocationCoordinates): Promise<string | null> {
-  try {
-    const nearby = (await placesMatching(query))
-      .flatMap((node) => {
-        const pageId = node.page?.id;
-        return pageId && node.location
-          ? [{ node, pageId, miles: milesBetween(near, node.location) }]
-          : [];
-      })
-      .filter(({ miles }) => miles <= CITY_PAGE_MAX_MILES)
-      .sort((a, b) => a.miles - b.miles);
-    const city = nearby.find(({ node }) => isCity(node)) ?? nearby[0];
-    return city?.pageId ?? null;
-  } catch {
-    return null;
-  }
-}
-
-async function placesMatching(query: string): Promise<PlaceNode[]> {
-  const response = await fetchGraphQL<LocationSearchData>(LOCATION_DOC_ID, locationVariables(query));
-  const edges = response.data?.city_street_search?.street_results?.edges ?? [];
-  return edges.flatMap((edge) => (edge?.node ? [edge.node] : []));
 }
 
 /**

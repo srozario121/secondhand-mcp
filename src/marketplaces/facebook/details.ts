@@ -1,3 +1,4 @@
+import { OutboundRefusedError } from '../../net/errors.js';
 import { ListingDetails, ListingPart } from '../../types.js';
 import { parsePrice } from '../base.js';
 import { fieldOf, isoTime, listingAvailability } from './parse.js';
@@ -31,7 +32,14 @@ export async function getListingDetails(listingId: string): Promise<ListingDetai
     url: `https://www.facebook.com/marketplace/item/${listingId}`,
     ...listingFacts(infoTarget),
     unavailable: unavailable.length > 0 ? unavailable : undefined,
+    note: refusalNote(photos, info),
   };
+}
+
+/** When to ask again for the missing part, if this server's limits or a block are why it is missing. */
+function refusalNote(...parts: PromiseSettledResult<unknown>[]): string | undefined {
+  const refused = parts.find((part) => part.status === 'rejected' && part.reason instanceof OutboundRefusedError);
+  return refused?.status === 'rejected' ? (refused.reason as Error).message : undefined;
 }
 
 function noListing(listingId: string, ...parts: PromiseSettledResult<unknown>[]): unknown {
